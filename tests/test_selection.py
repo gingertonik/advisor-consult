@@ -97,6 +97,56 @@ class SelectionTests(unittest.TestCase):
                 else:
                     os.environ["HERMES_HOME"] = old
 
+    def test_conversation_key_resolves_real_compression_lineage(self):
+        # C1: a real store under a temp HERMES_HOME, no mocks. s1 ended by compression, s2 its continuation.
+        # expected: agent/prompt_cache_scope.py conversation_id -> lineage root (s1) for both ids.
+        import shutil
+        import warnings
+        home = tempfile.mkdtemp(prefix="advisor-c1-")
+        old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = home
+        try:
+            import hermes_state
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                db = hermes_state.SessionDB()
+            try:
+                db.create_session("s1", "cli")
+                db.end_session("s1", "compression")
+                db.create_session("s2", "cli", parent_session_id="s1")
+                db.create_session("other", "cli")
+                # A `--source tool` run rotated by compression: lineage() stops at t2, tool_rotation_root climbs.
+                db.create_session("t1", "tool")
+                db.end_session("t1", "compression")
+                db.create_session("t2", "tool", parent_session_id="t1")
+            finally:
+                db.close()
+            self.assertEqual(conversation_key("t2"), "t1")
+            self.assertEqual(conversation_key("s2"), "s1")
+            self.assertEqual(conversation_key("s1"), "s1")
+            self.assertEqual(conversation_key("other"), "other")
+            self.assertEqual(conversation_key("unknown-id"), "unknown-id")
+        finally:
+            if old is None:
+                os.environ.pop("HERMES_HOME", None)
+            else:
+                os.environ["HERMES_HOME"] = old
+            shutil.rmtree(home, ignore_errors=True)
+
+    def test_conversation_key_never_creates_a_store(self):
+        # C1: a lookup on a home with no state.db must not create one (read-only, never create).
+        with tempfile.TemporaryDirectory() as home:
+            old = os.environ.get("HERMES_HOME")
+            os.environ["HERMES_HOME"] = home
+            try:
+                self.assertEqual(conversation_key("s9"), "s9")
+                self.assertFalse(os.path.exists(os.path.join(home, "state.db")))
+            finally:
+                if old is None:
+                    os.environ.pop("HERMES_HOME", None)
+                else:
+                    os.environ["HERMES_HOME"] = old
+
     def test_session_state_round_trip(self):
         st = SessionState(FakeStore())
         self.assertEqual(st.get("c1"), {})

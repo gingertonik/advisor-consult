@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -33,6 +34,39 @@ class ConsultResult:
 def _strip_1m(model: str) -> str:
     model = str(model or "").strip()
     return model[:-4] if model.endswith("[1m]") else model
+
+
+def _norm_model(model: str) -> str:
+    """Comparable model id: lowercase, no trailing ``[...]`` tag, no ``vendor/`` prefix or served-path directories
+    (basename), dots as dashes (``claude-opus-5.5`` == ``claude-opus-5-5``)."""
+    m = str(model or "").strip().lower()
+    m = re.sub(r"\[[^\]]*\]$", "", m).strip().rstrip("/")
+    m = m.rsplit("/", 1)[-1]
+    return m.replace(".", "-")
+
+
+def _norm_provider(provider: str) -> str:
+    return str(provider or "").strip().lower()
+
+
+def _provider_matches(a: str, b: str) -> bool:
+    """Equal after normalising; ``custom`` (the aux layer's route label) matches any ``custom:<name>``."""
+    a, b = _norm_provider(a), _norm_provider(b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return (a == "custom" and b.startswith("custom:")) or (b == "custom" and a.startswith("custom:"))
+
+
+def route_matches(provider_a: str, model_a: str, provider_b: str, model_b: str) -> bool:
+    ma = _norm_model(model_a)
+    return bool(ma) and ma == _norm_model(model_b) and _provider_matches(provider_a, provider_b)
+
+
+def is_advisor_route(cfg: dict, choice: AdvisorChoice, provider: str, model: str) -> bool:
+    """Allowlist: the answering (provider, model) is the chosen route or a ``fallback_chain`` entry."""
+    return any(route_matches(provider, model, p, m) for p, m in allowed_models(cfg, choice))
 
 
 def allowed_models(cfg: dict, choice: AdvisorChoice) -> set[tuple[str, str]]:
@@ -109,6 +143,8 @@ def run_consult(ctx, *, session_id: str, conv_id: str, question: Optional[str], 
 
     if session.get("enabled", True) is False:
         return refuse(DISABLED_ERROR)
+    if advisor_block(cfg).get("enabled", True) is False:
+        return refuse("the advisor is turned off in config (auxiliary.advisor.enabled: false)")
     consults = int(session.get("consults", 0) or 0)
     if consults >= limits.max_consults_per_session:
         return refuse(f"advisor consult limit reached for this conversation "
@@ -150,11 +186,20 @@ def run_consult(ctx, *, session_id: str, conv_id: str, question: Optional[str], 
     except (TypeError, ValueError):
         timeout = DEFAULTS["timeout"]
 
+    def count(input_tokens: int) -> None:
+        # Every attempt that reached ctx.llm.complete counts against the caps, whatever its outcome. A state
+        # failure here must never discard advice that was already paid for.
+        try:
+            state.add_usage(conv_id, input_tokens)
+        except Exception:
+            logger.warning("advisor-consult: could not record usage for %s", conv_id, exc_info=True)
+
     messages = [{"role": "system", "content": ADVISOR_SYSTEM}, {"role": "user", "content": user_content}]
     try:
         reply = ctx.llm.complete(messages, task="advisor", max_tokens=limits.max_output_tokens,
                                  timeout=timeout, purpose="advisor consult", **kwargs)
     except Exception as exc:
+        count(estimate)
         return refuse(f"advisor route {choice.provider}/{choice.model} failed: {type(exc).__name__}: {exc}")
 
     latency = time.monotonic() - started
@@ -163,11 +208,12 @@ def run_consult(ctx, *, session_id: str, conv_id: str, question: Optional[str], 
     out_tok = int(getattr(usage, "output_tokens", 0) or 0)
     ans_provider = str(getattr(reply, "provider", "") or "")
     ans_model = str(getattr(reply, "model", "") or "")
-    if (ans_provider, _strip_1m(ans_model)) not in allowed_models(cfg, choice):
+    count(in_tok or estimate)
+    if not is_advisor_route(cfg, choice, ans_provider, ans_model):
         return finish(ConsultResult(False, "", ans_model, ans_provider, False, in_tok, out_tok, latency,
                                     f"advisor route unavailable; Hermes answered with {ans_model}, "
                                     "which is not an advisor route"))
-    fell_back = (ans_provider, _strip_1m(ans_model)) != (choice.provider, _strip_1m(choice.model))
+    fell_back = not route_matches(ans_provider, ans_model, choice.provider, choice.model)
     advice = str(getattr(reply, "text", "") or "").strip()
     if not advice:
         return finish(ConsultResult(False, "", ans_model, ans_provider, fell_back, in_tok, out_tok, latency,
@@ -176,7 +222,9 @@ def run_consult(ctx, *, session_id: str, conv_id: str, question: Optional[str], 
     text = f"Advisor ({ans_model}): {advice}"
     if fell_back:
         text += f" (fallback from {choice.model})"
-    state.add_usage(conv_id, in_tok or estimate)
-    state.set_last(conv_id, {"model": ans_model, "provider": ans_provider,
-                             "latency_s": round(latency, 3), "fell_back": fell_back})
+    try:
+        state.set_last(conv_id, {"model": ans_model, "provider": ans_provider,
+                                 "latency_s": round(latency, 3), "fell_back": fell_back})
+    except Exception:
+        logger.warning("advisor-consult: could not record the last consult for %s", conv_id, exc_info=True)
     return finish(ConsultResult(True, text, ans_model, ans_provider, fell_back, in_tok, out_tok, latency))

@@ -47,6 +47,16 @@ class TranscriptCache:
             while len(self._data) > self._max:
                 self._data.popitem(last=False)
 
+    def append(self, session_id: str, message: dict) -> bool:
+        """Add ``message`` to the session's cached list; False (nothing stored) when the session has no entry."""
+        with self._lock:
+            entry = self._data.get(session_id)
+            if entry is None:
+                return False
+            self._data[session_id] = (entry[0], entry[1] + [message])
+            self._data.move_to_end(session_id)
+            return True
+
     def get(self, session_id: str) -> Optional[tuple[str, list[dict]]]:
         with self._lock:
             entry = self._data.get(session_id)
@@ -75,8 +85,51 @@ def on_pre_api_request(**kw: Any) -> None:
     return None
 
 
+def _field(obj: Any, name: str) -> Any:
+    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+
+
+def _tool_call_dict(call: Any) -> Optional[dict]:
+    fn = _field(call, "function")
+    name, args = _field(fn, "name"), _field(fn, "arguments")
+    if not name:
+        return None
+    return {"id": str(_field(call, "id") or ""), "type": "function",
+            "function": {"name": str(name), "arguments": args if isinstance(args, str) else json.dumps(args or {})}}
+
+
+def _assistant_dict(message: Any) -> Optional[dict]:
+    """Plain ``{"role", "content", "tool_calls"}`` form of a response's assistant message; reasoning dropped."""
+    if message is None:
+        return None
+    content = _field(message, "content")
+    calls = [c for c in (_tool_call_dict(c) for c in (_field(message, "tool_calls") or [])) if c]
+    if not (isinstance(content, (str, list)) and content) and not calls:
+        return None
+    out: dict = {"role": "assistant", "content": content if isinstance(content, (str, list)) else ""}
+    if calls:
+        out["tool_calls"] = calls
+    return out
+
+
+def on_post_api_request(**kw: Any) -> None:
+    """Append the response's assistant message (the one that may ask for the consult) to the session's cache.
+    ``pre_api_request`` replaces the list on the next request, so nothing is duplicated."""
+    try:
+        session_id = kw.get("session_id")
+        if not session_id or not isinstance(session_id, str):
+            return None
+        message = _assistant_dict(kw.get("assistant_message"))
+        if message is not None:
+            CACHE.append(session_id, message)
+    except Exception:  # a hook must never disturb the turn
+        logger.debug("advisor transcript post hook failed", exc_info=True)
+    return None
+
+
 def register(ctx: Any) -> None:
     ctx.register_hook("pre_api_request", on_pre_api_request)
+    ctx.register_hook("post_api_request", on_post_api_request)
 
 
 # -- session-store fallback ---------------------------------------------------------------------------------------

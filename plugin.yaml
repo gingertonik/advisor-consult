@@ -10,6 +10,7 @@ tags:
   - models
 provides_hooks:
   - pre_api_request
+  - post_api_request
 provides_tools:
   - consult_advisor
 provides_commands:

@@ -156,6 +156,25 @@ class ConsultTests(unittest.TestCase):
         self.assertEqual(r.error, "the user has turned the advisor off for this session")
         self.assertEqual(self.fake.calls, [])
 
+    def test_config_enabled_false_refuses_without_call(self):
+        # M2: spec config block `auxiliary.advisor.enabled: false` turns the advisor off.
+        self.cfg["auxiliary"]["advisor"]["enabled"] = False
+        r = self.run_()
+        self.assertFalse(r.ok)
+        self.assertEqual(self.fake.calls, [])
+        self.assertNotIn("consults", self.state.get("c"))
+
+    def test_state_write_failure_keeps_paid_advice(self):
+        # M8 (part): a state store that raises on set must not turn delivered advice into an error.
+        class Broken(FakeStore):
+            def set(self, key, value):
+                raise OSError("quota")
+        self.ctx.state = Broken()
+        with self.assertLogs("advisor_consult.consult", "WARNING"):
+            r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertIn("Biggest risk", r.text)
+
     def test_unconfigured_provider_error_names_route(self):
         self.fake.raise_(RuntimeError("provider 'gone' not configured"))
         r = self.run_()
@@ -225,13 +244,68 @@ class ConsultTests(unittest.TestCase):
         self.assertIs(st["last"]["fell_back"], False)
         self.assertIn("latency_s", st["last"])
 
-    def test_failure_records_no_usage_but_logs(self):
+    def test_failure_after_call_counts_usage_and_logs(self):
+        # I1 (was test_failure_records_no_usage_but_logs): an exception after ctx.llm.complete was issued counts
+        # one consult and the pre-call estimate (no usage came back), per final-review.md I1.
         self.fake.raise_(RuntimeError("boom"))
         self.run_()
-        self.assertNotIn("consults", self.state.get("c"))
+        st = self.state.get("c")
+        self.assertEqual(st["consults"], 1)
+        self.assertGreater(st["input_tokens"], 0)
         line = self.log_lines()[-1]
         self.assertFalse(line["ok"])
         self.assertIn("boom", line["error"])
+
+    def test_timeout_after_call_counts_usage(self):
+        self.fake.raise_(TimeoutError("advisor timed out"))
+        self.run_()
+        self.assertEqual(self.state.get("c")["consults"], 1)
+
+    def test_rejected_provenance_counts_reported_usage(self):
+        # I1: Hermes ran the call on a non-advisor model; its reported 1234 input tokens (FakeLlm) are counted.
+        self.fake.answer("strata", "qwen4")
+        self.run_()
+        st = self.state.get("c")
+        self.assertEqual((st["consults"], st["input_tokens"]), (1, 1234))
+        self.assertNotIn("last", st)
+
+    def test_empty_reply_counts_usage(self):
+        self.fake.text = "   "
+        self.run_()
+        st = self.state.get("c")
+        self.assertEqual((st["consults"], st["input_tokens"]), (1, 1234))
+
+    def test_repeated_rejections_hit_the_cap(self):
+        # I1: 12 rejected attempts use up max_consults_per_session (12, settings DEFAULTS); the 13th never calls.
+        self.fake.answer("strata", "qwen4")
+        for _ in range(12):
+            self.assertFalse(self.run_().ok)
+        self.assertEqual(len(self.fake.calls), 12)
+        r = self.run_()
+        self.assertIn("limit reached", r.error)
+        self.assertEqual(len(self.fake.calls), 12)
+
+    def test_rejected_usage_counts_toward_token_ceiling(self):
+        # 1_494_000 + 5000 = 1_499_000 fits 1_500_000 (DEFAULTS); with the rejected call's 1234 counted,
+        # 1_495_234 + 5000 = 1_500_234 does not, so the second consult is refused before calling.
+        self.state.set_field("c", "input_tokens", 1_494_000)
+        self.fake.answer("strata", "qwen4")
+        self.run_()
+        _stub.serialize_estimate = 5000
+        n = len(self.fake.calls)
+        r = self.run_()
+        self.assertIn("token budget", r.error)
+        self.assertEqual(len(self.fake.calls), n)
+
+    def test_pre_call_refusals_do_not_count(self):
+        self.state.set_enabled("c", False)
+        self.run_()
+        self.assertNotIn("consults", self.state.get("c"))
+        self.state.set_enabled("c", True)
+        _stub.CACHE.data.clear()
+        self.run_()  # no transcript: refused before the call
+        self.assertNotIn("consults", self.state.get("c"))
+        self.assertEqual(self.fake.calls, [])
 
     def test_refusals_are_logged(self):
         self.state.set_enabled("c", False)
@@ -255,6 +329,64 @@ class ConsultTests(unittest.TestCase):
         self.fake.text = "   "
         r = self.run_()
         self.assertFalse(r.ok)
+
+    # --- I3: provenance normalisation (final-review.md I3; plugin_llm.py reports response.model and the aux label) ---
+    def _strata_advisor(self):
+        self.state.set_choice("c", AdvisorChoice("custom:strata", "qwen4-397b", ""))
+
+    def test_custom_named_choice_accepts_bare_custom_label(self):
+        # auxiliary_client.py:4448-4459 normalises the route label to 'custom'.
+        self._strata_advisor()
+        self.fake.answer("custom", "qwen4-397b")
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse(r.fell_back)
+
+    def test_bare_custom_choice_accepts_named_custom_label(self):
+        self.state.set_choice("c", AdvisorChoice("custom", "qwen4-397b", ""))
+        self.fake.answer("custom:strata", "qwen4-397b")
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse(r.fell_back)
+
+    def test_vendor_prefixed_dotted_model_is_accepted(self):
+        # OpenRouter-style id for the fallback_chain's claude-opus-5-5 (DEFAULTS).
+        self.fake.answer(DSDK, "anthropic/claude-opus-5.5")
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertTrue(r.fell_back)
+
+    def test_local_server_path_model_matches_basename(self):
+        # vLLM / llama.cpp report the served path as response.model.
+        self._strata_advisor()
+        self.fake.answer("custom", "/models/qwen4-397b")
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse(r.fell_back)
+
+    def test_case_and_1m_suffix_are_ignored(self):
+        self.fake.answer(DSDK.upper(), "Claude-Fable-5-2[1M]")
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertFalse(r.fell_back)
+
+    def test_main_model_on_same_custom_provider_is_still_rejected(self):
+        # Advisor is Strata qwen4-397b; the session's main model is Strata qwen4-27b. Hermes answering with the
+        # main model (any spelling) must not pass as advice.
+        self._strata_advisor()
+        for provider, model in (("custom", "qwen4-27b"), ("custom:strata", "/models/qwen4-27b"),
+                                ("custom:strata", "Qwen/qwen4-27b")):
+            self.fake.answer(provider, model)
+            r = self.run_()
+            self.assertFalse(r.ok, (provider, model))
+            self.assertIn("not an advisor route", r.error)
+
+    def test_main_model_on_other_provider_is_still_rejected(self):
+        # Same model name, different (non-custom) provider: not the advisor route.
+        self.fake.answer("openrouter", "anthropic/claude-fable-5-2")
+        r = self.run_()
+        self.assertFalse(r.ok)
+        self.assertIn("not an advisor route", r.error)
 
     def test_allowed_models(self):
         got = allowed_models(self.cfg, AdvisorChoice("strata", "qwen4"))

@@ -128,15 +128,21 @@ def effective_choice(cfg: dict, session: dict) -> AdvisorChoice:
 def conversation_key(session_id: str) -> str:
     """Compression-lineage root of ``session_id`` (stable across compression rotation), else the id itself.
 
-    Uses Hermes's private ``agent.prompt_cache_scope._lineage_root``; kept to this one function.
+    Same walk as ``agent.prompt_cache_scope.conversation_id`` (lineage root, then the ``tool``-rotation root), so it
+    matches the ``conversation_id`` the tool dispatcher passes. Reads through an owned read-only handle on the
+    profile's store that is closed on return and never creates the store; any failure yields ``session_id``.
     """
     sid = str(session_id or "")
     if not sid:
         return sid
     try:
-        from agent.prompt_cache_scope import _lineage_root
-        from hermes_state import SessionDB
-        root = _lineage_root(sid, SessionDB())
+        from hermes_constants import get_hermes_home
+        from persistence_assembly import open_persistence_reader
+        with open_persistence_reader(get_hermes_home()) as store:
+            lineage = store.lineage.lineage(sid)
+            root = str(lineage[0]) if lineage and lineage[0] else sid
+            if root == sid:
+                root = str(store.lineage.tool_rotation_root(sid) or sid)
         return root or sid
     except Exception:
         logger.debug("advisor-consult: lineage lookup failed for %s", sid, exc_info=True)

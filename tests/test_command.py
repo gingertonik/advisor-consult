@@ -214,5 +214,50 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn("!", reply)
 
 
+class RealLineageTests(unittest.TestCase):
+    """Review Focus 4 against a real temp store: no conversation_key mock (final-review.md C1)."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        import warnings
+        self.home = tempfile.mkdtemp(prefix="advisor-rf4-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = self.home
+        self.addCleanup(lambda: os.environ.__setitem__("HERMES_HOME", old) if old is not None
+                        else os.environ.pop("HERMES_HOME", None))
+        import hermes_state
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            db = hermes_state.SessionDB()
+        try:
+            db.create_session("s1", "cli")
+            db.end_session("s1", "compression")
+            db.create_session("s2", "cli", parent_session_id="s1")
+        finally:
+            db.close()
+        self.ctx = FakeCtx()
+        command.register(self.ctx)
+        self.state = SessionState(self.ctx.state)
+        self.cfg = {"model": {"default": "claude-haiku-5-5", "provider": DSDK}}
+        for p in (mock.patch.object(command, "_load_cfg", lambda: self.cfg),
+                  mock.patch.object(command, "inventory_rows", lambda cfg: list(ROWS))):
+            p.start()
+        self.addCleanup(mock.patch.stopall)
+
+    def h(self, raw, sid):
+        return command.handle(raw, session_id=sid, session_key="k1", source="cli", platform="cli")
+
+    def test_off_after_rotation_reaches_the_tools_key(self):
+        # The tool keys on conversation_id = lineage root "s1" (prompt_cache_scope.conversation_id).
+        self.h("off", sid="s2")
+        self.assertIs(self.state.get("s1").get("enabled"), False)
+
+    def test_choice_before_rotation_is_seen_after(self):
+        self.h("opus", sid="s1")
+        self.assertIn("claude-opus-5-5 (" + DSDK + ") [session]", self.h("status", sid="s2"))
+
+
 if __name__ == "__main__":
     unittest.main()

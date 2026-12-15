@@ -192,7 +192,38 @@ class HookTests(unittest.TestCase):
                 calls.append((name, fn))
 
         self.assertIsNone(register(Ctx()))
-        self.assertEqual(calls, [("pre_api_request", on_pre_api_request)])
+        self.assertEqual(calls, [("pre_api_request", on_pre_api_request),
+                                 ("post_api_request", transcript.on_post_api_request)])
+
+    def test_post_hook_appends_the_asking_assistant_message(self):
+        # I2: the response holding the consult call is not in pre_api_request's history; post_api_request
+        # (agent/turn_response_intake.py:80-110: session_id, assistant_message) adds it.
+        from types import SimpleNamespace as NS
+        on_pre_api_request(session_id="i2-s", system_prompt="SP", conversation_history=[user("do the thing")])
+        call = NS(id="call_c1", type="function",
+                  function=NS(name="consult_advisor", arguments='{"question": "is PLAN-X sound?"}'))
+        msg = NS(role="assistant", content="PLAN-X: rewrite the cache layer", tool_calls=[call],
+                 reasoning="HIDDEN-REASONING", reasoning_content="HIDDEN-REASONING")
+        transcript.on_post_api_request(session_id="i2-s", assistant_message=msg, model="m")
+        cached = CACHE.get("i2-s")
+        self.assertEqual(len(cached[1]), 2)
+        text, _ = serialize(*cached, 150000)
+        self.assertIn("PLAN-X: rewrite the cache layer", text)
+        self.assertIn("[tool call consult_advisor]", text)
+        self.assertNotIn("HIDDEN-REASONING", text)
+        # The next request replaces the list, so the message is never duplicated.
+        on_pre_api_request(session_id="i2-s", system_prompt="SP",
+                           conversation_history=[user("do the thing"), {"role": "assistant", "content": "PLAN-X"}])
+        self.assertEqual(len(CACHE.get("i2-s")[1]), 2)
+
+    def test_post_hook_accepts_dict_message_and_never_raises(self):
+        on_pre_api_request(session_id="i2-d", system_prompt="", conversation_history=[user("q")])
+        transcript.on_post_api_request(session_id="i2-d", assistant_message={"role": "assistant", "content": "DICT-PLAN"})
+        self.assertIn("DICT-PLAN", serialize(*CACHE.get("i2-d"), 150000)[0])
+        transcript.on_post_api_request()
+        transcript.on_post_api_request(session_id="i2-none", assistant_message=object())
+        transcript.on_post_api_request(session_id=None, assistant_message=None)
+        self.assertIsNone(CACHE.get("i2-none"))  # no pre_api_request for it: nothing invented
 
 
 class StoreFallbackTests(unittest.TestCase):
