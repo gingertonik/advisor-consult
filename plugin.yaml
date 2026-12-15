@@ -1,0 +1,16 @@
+name: advisor-consult
+version: 0.1.0
+description: "Let any session's model consult a stronger advisor model (consult_advisor tool); /advisor chooses which model advises."
+author: Dillon + Hermes
+license: MIT
+manifest_version: 2
+api_version: 1
+tags:
+  - tools
+  - models
+provides_hooks:
+  - pre_api_request
+provides_tools:
+  - consult_advisor
+provides_commands:
+  - advisor
