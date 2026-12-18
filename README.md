@@ -44,18 +44,11 @@ Log: one JSON line per consult in `$HERMES_HOME/advisor-consult/consults.jsonl` 
 
 ## TUI picker patch
 
-`~/.hermes/patches/tui-advisor-picker.patch` makes `/advisor` with no argument open the model picker in advisor mode. `hermes update` reverts it. After every update:
-
-```sh
-cd ~/.hermes/hermes-agent && git apply ~/.hermes/patches/tui-advisor-picker.patch \
-  && cd ui-tui && nice -n 10 npm run build
-```
-
-then restart the TUI. Without the patch, `/advisor` falls back to the numbered list.
+The picker change lives in the Hermes checkout, inside the consolidated local patch `~/.hermes/patches/local-state-<base>.patch`. `hermes update` reverts it; restore by applying the update's autostash (procedure in the hermes-agent skill, "Local patches across `hermes update`"), rebuild `ui-tui`, then restart the TUI. Without the patch, `/advisor` falls back to the numbered list.
 
 ## Keeping the tool visible
 
-Hermes hides plugin tools behind tool search by default. Local models (Strata's Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. `~/.hermes/patches/tool-search-eager.patch` adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Re-apply after `hermes update` (`git apply` in `~/.hermes/hermes-agent`), then `hermes gateway restart`.
+Hermes hides plugin tools behind tool search by default. Local models (Strata's Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. The eager change (`~/.hermes/patches/tool-search-eager.patch`, also inside the consolidated local-state patch) adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Restore it after `hermes update` as described in the hermes-agent skill, then restart the gateway.
 
 ## Tests
 
