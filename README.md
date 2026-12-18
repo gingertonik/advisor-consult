@@ -45,6 +45,7 @@ max_consults_per_session: 12       # per conversation; delegate_task children sh
 max_session_input_tokens: 1500000  # per conversation
 max_output_tokens: 8000
 allow_unattended: false            # kanban workers (per profile); cron jobs opt in by listing `advisor` in enabled_toolsets
+enabled: true                      # false = off by default; `/advisor on` turns it on for one session
 ```
 
 Install-time flags (set once): `plugins.entries.advisor-consult.llm.allow_provider_override: true` and `allow_model_override: true`, so a session-only choice can route the call.
