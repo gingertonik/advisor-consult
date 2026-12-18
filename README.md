@@ -6,6 +6,19 @@ Lets the model running any Hermes session consult a stronger advisor model, what
 - The session model consults through the `consult_advisor` tool, on its own judgment or because you asked it to ("consult the advisor before you continue").
 - The advisor reads the session transcript (tool calls and results included) and replies with advice. It has no tools and cannot act.
 
+## Install
+
+Needs a [Hermes Agent](https://hermes-agent.nousresearch.com) install. One command, then the two one-time flags:
+
+```bash
+hermes plugins install gingertonik/advisor-consult --enable
+
+hermes config set plugins.entries.advisor-consult.llm.allow_provider_override true
+hermes config set plugins.entries.advisor-consult.llm.allow_model_override true
+```
+
+The install clones the repo and finishes with `✓ Plugin advisor-consult enabled`. Restart the gateway (`hermes gateway restart`) for it to take effect. Plugin tools are deferred to the next session, so start a fresh session before using `consult_advisor`. Then pick an advisor: `/advisor <model> --provider <slug> --global` saves it as the default (`auxiliary.advisor`); the defaults in the Config section below target a Claude subscription, so point them at your own provider if that is not what you run.
+
 ## `/advisor`
 
 | Form | Effect |
