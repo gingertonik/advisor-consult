@@ -50,6 +50,10 @@ The picker change lives in the Hermes checkout, inside the consolidated local pa
 
 Hermes hides plugin tools behind tool search by default. Local models (Strata's Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. The eager change (`~/.hermes/patches/tool-search-eager.patch`, also inside the consolidated local-state patch) adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Restore it after `hermes update` as described in the hermes-agent skill, then restart the gateway.
 
+## Unprompted use
+
+The tool description says when to consult; `/advisor` only picks the model. From 2026-12-18 `~/.hermes/SOUL.md` ("Before you act or report") also tells every session to consult before committing to an approach, on a repeated error, and before declaring substantial work done. Every consult logged up to 2026-12-17 23:55 was explicitly requested. To measure the nudge, count later `consults.jsonl` entries whose session's user messages never mention the advisor, split by session model.
+
 ## Tests
 
 `./run-tests.sh` (all) or `./run-tests.sh consult` (one module).
