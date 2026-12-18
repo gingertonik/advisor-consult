@@ -151,6 +151,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(lines[4], "Last: none")
         self.assertNotIn("off", reply)
 
+    def test_status_shows_off_by_default_until_on(self):
+        self.cfg.setdefault("auxiliary", {}).setdefault("advisor", {})["enabled"] = False
+        self.assertIn("Advisor is off (default off; /advisor on to enable here)", self.h("status"))
+        self.h("on")
+        self.assertNotIn("Advisor is off", self.h("status"))
+
     def test_status_with_usage_and_last(self):
         self.state.add_usage("c1", 4000)
         self.state.set_last("c1", {"model": "claude-opus-5-5", "latency_s": 12.34})

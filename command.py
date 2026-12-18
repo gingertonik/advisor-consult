@@ -154,6 +154,8 @@ def _status_lines(cfg: dict, session: dict, rows: Optional[list] = None) -> list
         lines.append("Last: none")
     if session.get("enabled") is False:
         lines.append("Advisor is off for this session")
+    elif session.get("enabled") is not True and advisor_block(cfg).get("enabled", True) is False:
+        lines.append("Advisor is off (default off; /advisor on to enable here)")
     if rows and choice.provider not in {slug for slug, _l, _m in rows}:
         lines.append(f"Warning: provider {choice.provider} is not configured; "
                      "consults on this route will fail until it is set up or the advisor is changed.")

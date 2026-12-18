@@ -141,10 +141,13 @@ def run_consult(ctx, *, session_id: str, conv_id: str, question: Optional[str], 
         return finish(ConsultResult(False, "", choice.model, choice.provider, False, 0, 0,
                                     time.monotonic() - started, error))
 
-    if session.get("enabled", True) is False:
+    # The session's /advisor on|off wins; without one, auxiliary.advisor.enabled is the default.
+    session_enabled = session.get("enabled")
+    if session_enabled is False:
         return refuse(DISABLED_ERROR)
-    if advisor_block(cfg).get("enabled", True) is False:
-        return refuse("the advisor is turned off in config (auxiliary.advisor.enabled: false)")
+    if session_enabled is not True and advisor_block(cfg).get("enabled", True) is False:
+        return refuse("the advisor is off by default (auxiliary.advisor.enabled: false); "
+                      "the user turns it on for a session with /advisor on")
     consults = int(session.get("consults", 0) or 0)
     if consults >= limits.max_consults_per_session:
         return refuse(f"advisor consult limit reached for this conversation "

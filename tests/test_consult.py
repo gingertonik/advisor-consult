@@ -156,6 +156,21 @@ class ConsultTests(unittest.TestCase):
         self.assertEqual(r.error, "the user has turned the advisor off for this session")
         self.assertEqual(self.fake.calls, [])
 
+    def test_session_on_overrides_config_off(self):
+        # Global default off; /advisor on in this session turns it on here only.
+        self.cfg["auxiliary"]["advisor"]["enabled"] = False
+        self.state.set_enabled("c", True)
+        r = self.run_()
+        self.assertTrue(r.ok, r.error)
+        self.assertEqual(len(self.fake.calls), 1)
+
+    def test_config_off_refusal_names_the_way_on(self):
+        self.cfg["auxiliary"]["advisor"]["enabled"] = False
+        r = self.run_()
+        self.assertFalse(r.ok)
+        self.assertIn("/advisor on", r.error)
+        self.assertEqual(self.fake.calls, [])
+
     def test_config_enabled_false_refuses_without_call(self):
         # M2: spec config block `auxiliary.advisor.enabled: false` turns the advisor off.
         self.cfg["auxiliary"]["advisor"]["enabled"] = False
