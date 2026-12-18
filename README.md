@@ -53,6 +53,10 @@ cd ~/.hermes/hermes-agent && git apply ~/.hermes/patches/tui-advisor-picker.patc
 
 then restart the TUI. Without the patch, `/advisor` falls back to the numbered list.
 
+## Keeping the tool visible
+
+Hermes hides plugin tools behind tool search by default. Local models (Strata's Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. `~/.hermes/patches/tool-search-eager.patch` adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Re-apply after `hermes update` (`git apply` in `~/.hermes/hermes-agent`), then `hermes gateway restart`.
+
 ## Tests
 
 `./run-tests.sh` (all) or `./run-tests.sh consult` (one module).
