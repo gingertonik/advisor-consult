@@ -13,7 +13,7 @@ from advisor_consult.selection import AdvisorChoice, SessionState, effective_cho
 DSDK = "claude-subscription-directsdk-experimental"
 ROWS = [
     (DSDK, "Claude Subscription DirectSDK (Experimental)", "claude-opus-5-5"),
-    ("strata", "Strata", "qwen4-35b-a3b-iq3_s"),
+    ("acme", "Acme", "strong-xl"),
     ("anthropic", "Anthropic", "claude-haiku-5-5"),
 ]
 
@@ -85,11 +85,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.state.get("c1")["choice"]["model"], "claude-opus-5-5")
 
     def test_set_global_writes_three_keys(self):
-        reply = self.h("qwen4 --provider strata --reasoning high --global")
-        self.assertEqual(reply, "Advisor set to qwen4 (strata), saved as default")
+        reply = self.h("strong --provider acme --reasoning high --global")
+        self.assertEqual(reply, "Advisor set to strong (acme), saved as default")
         self.assertEqual(self.setval.call_args_list, [
-            mock.call("auxiliary.advisor.provider", "strata"),
-            mock.call("auxiliary.advisor.model", "qwen4"),
+            mock.call("auxiliary.advisor.provider", "acme"),
+            mock.call("auxiliary.advisor.model", "strong"),
             mock.call("auxiliary.advisor.reasoning_effort", "high"),
         ])
 
@@ -102,7 +102,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.state.get("c1")["choice"]["model"], "claude-opus-5-5")
 
     def test_bad_set_args_returns_usage(self):
-        reply = self.h("qwen4")
+        reply = self.h("strong")
         self.assertTrue(reply.startswith("Usage: /advisor"), reply)
         self.assertNotIn("choice", self.state.get("c1"))
 
@@ -112,16 +112,16 @@ class CommandTests(unittest.TestCase):
         self.assertIn("Advisor: claude-fable-5-2", reply)
         self.assertIn("Configured models:", reply)
         self.assertIn("  1. claude-opus-5-5  (Claude Subscription DirectSDK (Experimental))", reply)
-        self.assertIn("  2. qwen4-35b-a3b-iq3_s  (Strata)", reply)
+        self.assertIn("  2. strong-xl  (Acme)", reply)
         self.assertTrue(reply.endswith("Pick with /advisor <n>, or /advisor <model> --provider <slug>"), reply)
         self.assertEqual(len(self.state.get("c1")["last_list"]), 3)
 
     def test_number_selects_from_last_list(self):
         self.h("")
         reply = self.h("2")
-        self.assertEqual(reply, "Advisor set to qwen4-35b-a3b-iq3_s (strata)")
+        self.assertEqual(reply, "Advisor set to strong-xl (acme)")
         self.assertEqual(effective_choice(self.cfg, self.state.get("c1")),
-                         AdvisorChoice("strata", "qwen4-35b-a3b-iq3_s", ""))
+                         AdvisorChoice("acme", "strong-xl", ""))
         self.setval.assert_not_called()
 
     def test_number_out_of_range(self):
@@ -202,8 +202,8 @@ class CommandTests(unittest.TestCase):
     def test_no_pairing_warning_when_advisor_stronger_or_unknown(self):
         self.cfg["model"] = "claude-sonnet-5-5"
         self.assertNotIn("Note:", self.h("opus"))
-        self.assertNotIn("Note:", self.h("qwen4 --provider strata"))
-        self.cfg["model"] = {"default": "qwen4"}
+        self.assertNotIn("Note:", self.h("strong --provider acme"))
+        self.cfg["model"] = {"default": "strong"}
         self.assertNotIn("Note:", self.h("haiku"))
 
     def test_no_em_dash_or_exclamation_in_replies(self):

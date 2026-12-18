@@ -37,8 +37,8 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(parse_set_args(alias)[0].model, model)
 
     def test_picker_string_round_trips(self):
-        choice, persist = parse_set_args("qwen4 --provider strata --reasoning high --global")
-        self.assertEqual(choice, AdvisorChoice("strata", "qwen4", "high"))
+        choice, persist = parse_set_args("strong --provider acme --reasoning high --global")
+        self.assertEqual(choice, AdvisorChoice("acme", "strong", "high"))
         self.assertIs(persist, True)
 
     def test_picker_session_flag(self):
@@ -54,7 +54,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_unknown_model_without_provider_raises(self):
         with self.assertRaises(ValueError):
-            parse_set_args("qwen4")
+            parse_set_args("strong")
 
     def test_unknown_flag_raises_usage(self):
         with self.assertRaises(ValueError):

@@ -124,12 +124,12 @@ class ConsultTests(unittest.TestCase):
         self.assertIn("(fallback from claude-fable-5-2)", r.text)
 
     def test_main_model_answer_is_rejected(self):
-        self.fake.answer(provider="strata", model="qwen4")
+        self.fake.answer(provider="acme", model="strong")
         r = self.run_()
         self.assertFalse(r.ok)
         self.assertIn("not an advisor route", r.error)
         self.assertEqual(
-            r.error, "advisor route unavailable; Hermes answered with qwen4, which is not an advisor route")
+            r.error, "advisor route unavailable; Hermes answered with strong, which is not an advisor route")
         self.assertNotIn("Biggest risk", r.text)
 
     def test_consult_cap_refuses_13th(self):
@@ -215,12 +215,12 @@ class ConsultTests(unittest.TestCase):
         self.assertIn("is the cache key right?", self.fake.calls[0][0][1]["content"])
 
     def test_session_choice_passes_override(self):
-        self.state.set_choice("c", AdvisorChoice("strata", "qwen4", "high"))
-        self.fake.answer("strata", "qwen4")
+        self.state.set_choice("c", AdvisorChoice("acme", "strong", "high"))
+        self.fake.answer("acme", "strong")
         r = self.run_()
         self.assertTrue(r.ok, r.error)
         kw = self.fake.calls[0][1]
-        self.assertEqual((kw["provider"], kw["model"]), ("strata", "qwen4"))
+        self.assertEqual((kw["provider"], kw["model"]), ("acme", "strong"))
         self.assertNotIn("reasoning", kw)
 
     def test_session_choice_equal_to_default_passes_no_override(self):
@@ -263,7 +263,7 @@ class ConsultTests(unittest.TestCase):
 
     def test_rejected_provenance_counts_reported_usage(self):
         # I1: Hermes ran the call on a non-advisor model; its reported 1234 input tokens (FakeLlm) are counted.
-        self.fake.answer("strata", "qwen4")
+        self.fake.answer("acme", "strong")
         self.run_()
         st = self.state.get("c")
         self.assertEqual((st["consults"], st["input_tokens"]), (1, 1234))
@@ -277,7 +277,7 @@ class ConsultTests(unittest.TestCase):
 
     def test_repeated_rejections_hit_the_cap(self):
         # I1: 12 rejected attempts use up max_consults_per_session (12, settings DEFAULTS); the 13th never calls.
-        self.fake.answer("strata", "qwen4")
+        self.fake.answer("acme", "strong")
         for _ in range(12):
             self.assertFalse(self.run_().ok)
         self.assertEqual(len(self.fake.calls), 12)
@@ -289,7 +289,7 @@ class ConsultTests(unittest.TestCase):
         # 1_494_000 + 5000 = 1_499_000 fits 1_500_000 (DEFAULTS); with the rejected call's 1234 counted,
         # 1_495_234 + 5000 = 1_500_234 does not, so the second consult is refused before calling.
         self.state.set_field("c", "input_tokens", 1_494_000)
-        self.fake.answer("strata", "qwen4")
+        self.fake.answer("acme", "strong")
         self.run_()
         _stub.serialize_estimate = 5000
         n = len(self.fake.calls)
@@ -331,20 +331,20 @@ class ConsultTests(unittest.TestCase):
         self.assertFalse(r.ok)
 
     # --- I3: provenance normalisation (final-review.md I3; plugin_llm.py reports response.model and the aux label) ---
-    def _strata_advisor(self):
-        self.state.set_choice("c", AdvisorChoice("custom:strata", "qwen4-397b", ""))
+    def _acme_advisor(self):
+        self.state.set_choice("c", AdvisorChoice("custom:acme", "strong-2", ""))
 
     def test_custom_named_choice_accepts_bare_custom_label(self):
         # auxiliary_client.py:4448-4459 normalises the route label to 'custom'.
-        self._strata_advisor()
-        self.fake.answer("custom", "qwen4-397b")
+        self._acme_advisor()
+        self.fake.answer("custom", "strong-2")
         r = self.run_()
         self.assertTrue(r.ok, r.error)
         self.assertFalse(r.fell_back)
 
     def test_bare_custom_choice_accepts_named_custom_label(self):
-        self.state.set_choice("c", AdvisorChoice("custom", "qwen4-397b", ""))
-        self.fake.answer("custom:strata", "qwen4-397b")
+        self.state.set_choice("c", AdvisorChoice("custom", "strong-2", ""))
+        self.fake.answer("custom:acme", "strong-2")
         r = self.run_()
         self.assertTrue(r.ok, r.error)
         self.assertFalse(r.fell_back)
@@ -358,8 +358,8 @@ class ConsultTests(unittest.TestCase):
 
     def test_local_server_path_model_matches_basename(self):
         # vLLM / llama.cpp report the served path as response.model.
-        self._strata_advisor()
-        self.fake.answer("custom", "/models/qwen4-397b")
+        self._acme_advisor()
+        self.fake.answer("custom", "/models/strong-2")
         r = self.run_()
         self.assertTrue(r.ok, r.error)
         self.assertFalse(r.fell_back)
@@ -371,11 +371,11 @@ class ConsultTests(unittest.TestCase):
         self.assertFalse(r.fell_back)
 
     def test_main_model_on_same_custom_provider_is_still_rejected(self):
-        # Advisor is Strata qwen4-397b; the session's main model is Strata qwen4-27b. Hermes answering with the
+        # Advisor is Acme strong-2; the session's main model is Acme weak-1. Hermes answering with the
         # main model (any spelling) must not pass as advice.
-        self._strata_advisor()
-        for provider, model in (("custom", "qwen4-27b"), ("custom:strata", "/models/qwen4-27b"),
-                                ("custom:strata", "Qwen/qwen4-27b")):
+        self._acme_advisor()
+        for provider, model in (("custom", "weak-1"), ("custom:acme", "/models/weak-1"),
+                                ("custom:acme", "Acme/weak-1")):
             self.fake.answer(provider, model)
             r = self.run_()
             self.assertFalse(r.ok, (provider, model))
@@ -389,8 +389,8 @@ class ConsultTests(unittest.TestCase):
         self.assertIn("not an advisor route", r.error)
 
     def test_allowed_models(self):
-        got = allowed_models(self.cfg, AdvisorChoice("strata", "qwen4"))
-        self.assertEqual(got, {("strata", "qwen4"), (DSDK, "claude-opus-5-5")})
+        got = allowed_models(self.cfg, AdvisorChoice("acme", "strong"))
+        self.assertEqual(got, {("acme", "strong"), (DSDK, "claude-opus-5-5")})
 
     def test_allowed_models_tolerates_bad_chain(self):
         cfg = {"auxiliary": {"advisor": {"fallback_chain": ["x", {"model": "m"}, None]}}}

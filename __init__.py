@@ -2,8 +2,7 @@
 
 ``/advisor`` chooses the advisor (TUI: the /model picker via a local patch; elsewhere a numbered
 list). The session model consults it through the ``consult_advisor`` tool. The advisor reads the
-session transcript and replies with advice; it never acts. Design and plan:
-~/.hermes/plans/2026-12-15-advisor-design.md, ~/.hermes/plans/2026-12-15-advisor-plan.md.
+session transcript and replies with advice; it never acts. See README.md for the design.
 
 Submodules are imported inside ``register`` so that loading the package for tests never pulls in
 modules a test does not need.

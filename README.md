@@ -6,8 +6,6 @@ Lets the model running any Hermes session consult a stronger advisor model, what
 - The session model consults through the `consult_advisor` tool, on its own judgment or because you asked it to ("consult the advisor before you continue").
 - The advisor reads the session transcript (tool calls and results included) and replies with advice. It has no tools and cannot act.
 
-Design: `~/.hermes/plans/2026-12-15-advisor-design.md`. Plan: `~/.hermes/plans/2026-12-15-advisor-plan.md`.
-
 ## `/advisor`
 
 | Form | Effect |
@@ -48,7 +46,7 @@ The picker change lives in the Hermes checkout, inside the consolidated local pa
 
 ## Keeping the tool visible
 
-Hermes hides plugin tools behind tool search by default. Local models (Strata's Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. The eager change (`~/.hermes/patches/tool-search-eager.patch`, also inside the consolidated local-state patch) adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Restore it after `hermes update` as described in the hermes-agent skill, then restart the gateway.
+Hermes hides plugin tools behind tool search by default. Local models (e.g. a self-hosted Qwen) then call `consult_advisor` by name, the server rejects the undeclared name, and the call is lost. The eager change (`~/.hermes/patches/tool-search-eager.patch`, also inside the consolidated local-state patch) adds `tools.tool_search.eager`, a list of tools that always stay in tools[]; config sets it to `[consult_advisor]`. Restore it after `hermes update` as described in the hermes-agent skill, then restart the gateway.
 
 ## Unprompted use
 
